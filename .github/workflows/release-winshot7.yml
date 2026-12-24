@@ -1,0 +1,121 @@
+name: Build and Release WinShot7 (.exe)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '发布版本号标签（例如 v1.0.0；留空则仅构建产物不创建 Release）'
+        required: false
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile WinShot7.exe with .NET Framework 4.0 csc.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) {
+            $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+          }
+          if (-not (Test-Path $csc)) {
+            throw "未找到 .NET Framework 4.0 csc.exe 编译器。"
+          }
+
+          $srcDir = if (Test-Path "win7-app\WinShot7.cs") { "win7-app" } else { "." }
+          $outDir = "dist-release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          Write-Host "Using compiler: $csc"
+          Write-Host "Source directory: $srcDir"
+
+          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /utf8output `
+            /reference:System.dll `
+            /reference:System.Drawing.dll `
+            /reference:System.Windows.Forms.dll `
+            /out:"$outDir\WinShot7.exe" `
+            "$srcDir\WinShot7.cs"
+
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$outDir\WinShot7.exe")) {
+            throw "WinShot7.exe 编译失败 (exit code $LASTEXITCODE)"
+          }
+
+          if (Test-Path "$srcDir\config.ini") {
+            Copy-Item "$srcDir\config.ini" "$outDir\config.ini" -Force
+          }
+          if (Test-Path "$srcDir\README.txt") {
+            Copy-Item "$srcDir\README.txt" "$outDir\README.txt" -Force
+          }
+
+          Compress-Archive -Path "$outDir\*" -DestinationPath "$outDir\WinShot7-win7-bundle.zip" -Force
+
+          $hashLines = Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          $hashLines | Set-Content -Path "$outDir\SHA256SUMS.txt" -Encoding ascii
+          Get-Content "$outDir\SHA256SUMS.txt"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinShot7-win7-exe
+          path: |
+            dist-release/WinShot7.exe
+            dist-release/config.ini
+            dist-release/WinShot7-win7-bundle.zip
+            dist-release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = ""
+          if ($env:GITHUB_REF -like "refs/tags/*") {
+            $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
+          } elseif ($env:EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_RELEASE_TAG)) {
+            $tag = $env:INPUT_RELEASE_TAG.Trim()
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release tag: '$tag'"
+
+      - name: Publish single-file EXE to GitHub Release
+        if: steps.meta.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: WinShot7 ${{ steps.meta.outputs.tag }} (Windows 7)
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            dist-release/WinShot7.exe
+            dist-release/config.ini
+            dist-release/WinShot7-win7-bundle.zip
+            dist-release/SHA256SUMS.txt
+          body: |
+            ## WinShot7 单文件可执行程序（兼容 Windows 7 32/64 位）
+
+            - **`WinShot7.exe`**：使用 `.NET Framework 4.0` 原生 `csc.exe`（AnyCPU）编译，零第三方依赖，双击即可运行。
+            - **`config.ini`**：输出目录、全局快捷键与剪贴板自动保存配置文件（可选，缺失时程序会自动生成）。
+            - **`WinShot7-win7-bundle.zip`**：包含可执行程序、配置文件与使用说明的完整压缩包。
+            - **`SHA256SUMS.txt`**：发布文件 SHA-256 校验值。

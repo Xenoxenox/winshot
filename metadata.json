@@ -1,0 +1,6 @@
+{
+  "name": "WinShot7 全局截图工具工作台",
+  "description": "面向 Windows 7 的全局截图工具配置、在线矩形裁剪体验与零依赖 C#/Python 源码生成平台，支持全局快捷键唤起、输出目录记忆与剪贴板图片自动保存。",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

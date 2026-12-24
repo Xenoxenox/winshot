@@ -1,0 +1,2 @@
+# Windows 7 最后支持的 Python 为 3.8.10，Pillow 9.5.0 可稳定安装
+Pillow==9.5.0
